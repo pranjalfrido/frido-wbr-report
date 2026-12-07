@@ -1,0 +1,63 @@
+# GitHub Actions option. Copy to .github/workflows/wbr-weekly.yml in the repo that holds this folder
+# (the WBR folder at the repo root, or change WBR_DIR below).
+# Repo secrets needed: GCP_SA_KEY (the key JSON text), SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD,
+# MAIL_FROM, MAIL_TO, MAIL_CC (may be empty), MAIL_ALERT_TO (may be empty).
+name: WBR weekly email
+
+on:
+  schedule:
+    - cron: '30 4 * * 1'   # every Monday 04:30 UTC = 10:00 IST
+  workflow_dispatch: {}    # "Run workflow" button for a manual run
+
+env:
+  WBR_DIR: WBR_Handover
+
+jobs:
+  wbr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ env.WBR_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm install --no-audit --no-fund
+      - run: pip install -r requirements.txt
+      - name: Write the BigQuery key (runner temp, deleted with the runner)
+        run: printf '%s' "$GCP_SA_KEY" > "$RUNNER_TEMP/sa_key.json"
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+      - name: Build the report (cut-off = now, IST)
+        run: |
+          CUTOFF=$(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M:%S')
+          node scripts/wbr/build.mjs --fixes --cutoff "$CUTOFF"
+          mkdir -p reports && mv WBR_*_asof_*.xlsx reports/
+        env:
+          SA_KEY_PATH: ${{ runner.temp }}/sa_key.json
+          PYTHONIOENCODING: utf-8
+      - name: Email it
+        run: python scripts/send_email.py
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          MAIL_CC: ${{ secrets.MAIL_CC }}
+          MAIL_ALERT_TO: ${{ secrets.MAIL_ALERT_TO }}
+      - name: Keep the report and data as a run artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wbr-${{ github.run_id }}
+          path: |
+            ${{ env.WBR_DIR }}/reports/
+            ${{ env.WBR_DIR }}/wbr_data/
+          retention-days: 90

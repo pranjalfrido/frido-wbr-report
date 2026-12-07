@@ -1,0 +1,12 @@
+{
+  "name": "frido-wbr",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wbr": "node scripts/wbr/build.mjs --fixes"
+  },
+  "dependencies": {
+    "@google-cloud/bigquery": "8.3.1",
+    "exceljs": "4.4.0"
+  }
+}
